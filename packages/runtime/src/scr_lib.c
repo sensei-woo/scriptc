@@ -1646,12 +1646,12 @@ double scr_fs_open(ScrStr *path, ScrStr *flags) {
 
 /* fs.closeSync(fd) — close(2); failure throws Node's path-less fs error
  * shape ("EBADF: bad file descriptor, close"). */
-/* fs.readSync(fd, buffer, offset, length) — the 4-argument buffer form.
- * Node validates offset/length against the buffer before reading and
- * throws ERR_OUT_OF_RANGE; here the checks clamp to the same contract and
- * throw the RangeError shape. Returns the byte count read(2) reports;
- * errors carry the errno name like the other fd operations. */
-double scr_fs_read_sync(double fd, ScrBytes *buf, double offset, double length) {
+/* fs.readSync(fd, buffer, offset, length, position) — the positional
+ * buffer forms. position == -1 is Node's internal sentinel for an omitted
+ * or null position: read(2) advances the descriptor. A non-negative
+ * position uses offset-preserving I/O. */
+double scr_fs_read_sync(double fd, ScrBytes *buf, double offset, double length,
+                        double position) {
   size_t bytelen = buf->len; /* u8 buffers: elem count == byte count */
   char msg[160];
   int mlen;
@@ -1677,7 +1677,42 @@ double scr_fs_read_sync(double fd, ScrBytes *buf, double offset, double length) 
     return 0;
   }
   size_t want = (size_t)length;
-  ssize_t n = read((int)fd, buf->data + off, want);
+  if (!isfinite(position) || trunc(position) != position) {
+    numbuf[scr_f64_to_str(position, numbuf)] = 0;
+    mlen = snprintf(msg, sizeof msg,
+                    "The value of \"position\" is out of range. It must be an integer. Received %s",
+                    numbuf);
+    scr_throw_error_msg_code(SCR_ERR_RANGE, msg, (size_t)mlen, "ERR_OUT_OF_RANGE");
+    return 0;
+  }
+  if (position < -1 || position > 9007199254740991.0) {
+    numbuf[scr_f64_to_str(position, numbuf)] = 0;
+    mlen = snprintf(msg, sizeof msg,
+                    "The value of \"position\" is out of range. It must be >= -1 && <= 9007199254740991. Received %s",
+                    numbuf);
+    scr_throw_error_msg_code(SCR_ERR_RANGE, msg, (size_t)mlen, "ERR_OUT_OF_RANGE");
+    return 0;
+  }
+  ssize_t n;
+  if (position == -1) {
+    n = read((int)fd, buf->data + off, want);
+  } else {
+#ifdef _WIN32
+    /* mingw's CRT has no pread. scriptc has no runtime threads, so save /
+     * seek / read / restore preserves the observable descriptor offset. */
+    __int64 current = _lseeki64((int)fd, 0, SEEK_CUR);
+    if (current < 0 || _lseeki64((int)fd, (__int64)position, SEEK_SET) < 0) {
+      n = -1;
+    } else {
+      n = read((int)fd, buf->data + off, want);
+      int read_errno = errno;
+      if (_lseeki64((int)fd, current, SEEK_SET) < 0 && n >= 0) n = -1;
+      else errno = read_errno;
+    }
+#else
+    n = pread((int)fd, buf->data + off, want, (off_t)position);
+#endif
+  }
   if (n < 0) {
     int e = errno;
     char namebuf[16];

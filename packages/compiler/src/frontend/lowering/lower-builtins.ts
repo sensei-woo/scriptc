@@ -819,6 +819,31 @@ function optionMember(p: ts.ObjectLiteralElementLike): { name: string; value: ts
     if (bi.module === "fs" && bi.member === "watch") {
       return lowerFsWatchCall(L, expr, loc);
     }
+    // fs.readSync(fd, buffer, offset, length[, position]) — the positional
+    // Buffer form. Node uses -1 internally for both an omitted position and
+    // literal null, meaning "read at and advance the fd's current offset";
+    // non-negative numbers use positioned I/O and leave that offset alone.
+    // The options-object overload keeps a pointed shape fence.
+    if (bi.module === "fs" && bi.member === "readSync") {
+      if (expr.arguments.length < 4 || expr.arguments.length > 5) {
+        L.noLowering(
+          `readSync with ${expr.arguments.length} arguments`,
+          expr,
+          "the supported form is readSync(fd, buffer, offset, length, position?) — the options-object overload has no lowering",
+        );
+      }
+      const args = [
+        L.lowerExprExpecting(expr.arguments[0]!, F64),
+        L.lowerExprExpecting(expr.arguments[1]!, BYTES_U8),
+        L.lowerExprExpecting(expr.arguments[2]!, F64),
+        L.lowerExprExpecting(expr.arguments[3]!, F64),
+      ];
+      const positionNode = expr.arguments[4];
+      const position: IrExpr = !positionNode || positionNode.kind === ts.SyntaxKind.NullKeyword
+        ? { kind: "numLit", value: -1, type: F64, loc }
+        : L.lowerExprExpecting(positionNode, F64);
+      return { kind: "libCall", fn: "fs.readSync", args: [...args, position], type: F64, loc };
+    }
     if (
       bi.module === "child_process" &&
       (bi.member === "execFileSync" || bi.member === "execSync")

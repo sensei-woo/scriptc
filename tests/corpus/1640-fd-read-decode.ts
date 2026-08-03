@@ -9,12 +9,17 @@ import * as path from "node:path";
 // A self-made scratch file: corpus programs must not depend on host files
 // (the Linux container and the Windows box lack /usr/share/dict).
 const scratch = path.join(os.tmpdir(), `scr-1640-${process.pid}.txt`);
-fs.writeFileSync(scratch, "x".repeat(200));
+fs.writeFileSync(scratch, "0123456789".repeat(20));
 const buffer = Buffer.allocUnsafe(64);
 const fd = fs.openSync(scratch, "r");
 const bytesRead = fs.readSync(fd, buffer, 0, 64);
+const positioned = Buffer.alloc(4);
+const positionedRead = fs.readSync(fd, positioned, 0, 4, 7);
+const sequential = Buffer.alloc(4);
+const sequentialRead = fs.readSync(fd, sequential, 0, 4);
 fs.closeSync(fd);
 console.log(bytesRead === 64, buffer.length);
+console.log(positionedRead, positioned.toString(), sequentialRead, sequential.toString());
 
 const b = Buffer.from("hello world", "utf8");
 console.log(b.toString("utf8", 0, 5));
@@ -33,6 +38,12 @@ try {
   fs.readSync(fd2, small, 2, 10);
 } catch (e) {
   console.log("caught:", (e as Error).name);
+  console.log((e as Error).message);
+}
+try {
+  fs.readSync(fd2, small, 0, 1, 1.5);
+} catch (e) {
+  console.log("position caught:", (e as Error).name);
   console.log((e as Error).message);
 }
 fs.closeSync(fd2);
